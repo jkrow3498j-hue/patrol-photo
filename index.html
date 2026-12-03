@@ -144,16 +144,24 @@ function loadKakao(){return kakaoP||(kakaoP=new Promise((ok,no)=>{const s=docume
   s.onload=()=>{try{kakao.maps.load(()=>{kakaoGeo=new kakao.maps.services.Geocoder();ok()})}catch(e){kakaoP=null;no(e)}};
   s.onerror=()=>{kakaoP=null;no(new Error('kakao'))};document.head.appendChild(s)}))}
 const uniq=a=>a.filter((x,i)=>x&&a.indexOf(x)===i);
-function fmtOSM(j){const a=j.address||{};
-  const road=a.road?a.road+(a.house_number?' '+a.house_number:''):'';
+const roadOf=a=>a.road||a.pedestrian||a.footway||a.path||a.cycleway||a.service||'';
+function fmtOSM(j,nearRoad){const a=j.address||{};
+  const rd=roadOf(a);
+  const road=rd?rd+(a.house_number?' '+a.house_number:''):nearRoad?nearRoad+' 부근':'';
   const p=uniq([a.province||a.state,a.city,a.borough||a.city_district||a.county,a.town,a.suburb||a.quarter||a.neighbourhood||a.village,road]);
   return p.join(' ')||String(j.display_name||'').split(',').map(s=>s.trim()).reverse().filter(s=>!/^\d{5}$/.test(s)&&s!=='대한민국').join(' ')}
+async function osm(lat,lng,zoom){
+  const wait=1100-(Date.now()-lastOSM);if(wait>0)await sleep(wait);lastOSM=Date.now();
+  const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=${zoom}&addressdetails=1&accept-language=ko`,{headers:{Accept:'application/json'}});
+  if(!r.ok)throw new Error('http '+r.status);return r.json()}
 async function geocode(lat,lng){
   if(kakaoKey){try{await loadKakao();return await new Promise((ok,no)=>kakaoGeo.coord2Address(lng,lat,(res,st)=>{
     if(st===kakao.maps.services.Status.OK&&res[0])ok(res[0].road_address?.address_name||res[0].address?.address_name||'');else no(new Error(st))}))}catch(e){/* 카카오 실패 시 아래로 */}}
-  const wait=1100-(Date.now()-lastOSM);if(wait>0)await sleep(wait);lastOSM=Date.now();
-  const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1&accept-language=ko`,{headers:{Accept:'application/json'}});
-  if(!r.ok)throw new Error('http '+r.status);return fmtOSM(await r.json());
+  const j=await osm(lat,lng,18);
+  if(roadOf(j.address||{}))return fmtOSM(j);
+  // 건물에 도로명이 없으면 가장 가까운 길 이름을 한 번 더 찾아 '○○로 부근'으로 붙인다
+  let near='';try{const k=await osm(lat,lng,17);near=roadOf(k.address||{})}catch(_){}
+  return fmtOSM(j,near);
 }
 let liveAt=null,liveBusy=false;
 async function liveAddr(){
